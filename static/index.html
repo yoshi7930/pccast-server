@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PCキャスト" />
+  <title>PC キャスト操作</title>
+  <link rel="icon" type="image/png" href="/static/icon.png" />
+  <link rel="apple-touch-icon" href="/static/icon.png" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261201a" />
+</head>
+<body>
+  <!-- PIN認証画面 -->
+  <main id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-icon" aria-hidden="true">
+        <img src="/static/icon.png" alt="" width="72" height="72" style="border-radius: 16px;" />
+      </div>
+      <h1>PC キャスト操作</h1>
+      <p class="auth-desc">PCのターミナルに表示されているPINコードを入力して接続してください。</p>
+      <form id="auth-form" class="auth-form" autocomplete="off">
+        <input
+          id="pin-input"
+          type="password"
+          inputmode="numeric"
+          pattern="[0-9]*"
+          maxlength="12"
+          placeholder="PINコードを入力"
+          required
+          autofocus
+        />
+        <button id="auth-submit" type="submit" class="btn-primary">接続する</button>
+      </form>
+      <button id="btn-auth-reconnect" type="button" class="btn-accent hidden" style="width: 100%; margin-top: 10px;">
+        認証済み端末として再接続（PIN不要）
+      </button>
+      <p id="auth-error" class="auth-error" role="alert"></p>
+      <p class="auth-hint">同一Wi-Fi / LAN内の iPad・スマホ・PC ブラウザから低遅延で映像・音声・操作が行えます。</p>
+      <p class="auth-cert-link">
+        <a href="/cert">🔒 ブラウザの「危険なページ」警告を消す（証明書の設定）</a>
+      </p>
+    </div>
+  </main>
+
+  <!-- キャスト＆操作画面 -->
+  <section id="cast-screen" class="cast-screen hidden">
+    <!-- 映像キャンバス -->
+    <div id="stage" class="stage">
+      <canvas id="screen-canvas" tabindex="0" aria-label="リモートPC画面"></canvas>
+      <img id="remote-cursor" class="remote-cursor hidden" alt="" aria-hidden="true" draggable="false" />
+      <div id="status-overlay" class="status-overlay hidden">
+        <div class="spinner"></div>
+        <span id="status-text">接続中...</span>
+        <button id="btn-reconnect-now" class="btn-accent status-reconnect-btn hidden" type="button">今すぐ再接続</button>
+      </div>
+    </div>
+
+    <!-- 折りたたみ時用フローティング復元ボタン -->
+    <button id="btn-show-bar" class="floating-toggle hidden" title="ツールバーを表示" aria-label="ツールバーを表示">
+      ☰
+    </button>
+
+    <!-- 上部フローティングツールバー -->
+    <header id="toolbar" class="toolbar">
+      <div class="toolbar-group">
+        <span id="stat-badge" class="stat-badge">-- fps / -- ms</span>
+        <button id="btn-audio" class="tool-btn" title="PC音声のON/OFF">
+          <span class="icon">🔇</span><span class="label">音声OFF</span>
+        </button>
+        <button id="btn-mode" class="tool-btn active" title="タッチ操作モード切替">
+          <span class="icon">👆</span><span class="label">ダイレクト</span>
+        </button>
+        <button id="btn-keyboard" class="tool-btn" title="キーボード・ショートカット">
+          <span class="icon">⌨️</span><span class="label">入力</span>
+        </button>
+      </div>
+      <div class="toolbar-group">
+        <button id="btn-right-click" class="tool-btn" title="現在位置で右クリック">
+          <span class="label">右クリック</span>
+        </button>
+        <button id="btn-keep-awake" class="tool-btn active" title="キャスト中の画面スリープ防止ON/OFF">
+          <span class="icon">☀️</span><span class="label">点灯ON</span>
+        </button>
+        <button id="btn-settings" class="tool-btn" title="画質・モニター設定">
+          <span class="icon">⚙️</span><span class="label">設定</span>
+        </button>
+        <button id="btn-fullscreen" class="tool-btn" title="全画面切替">
+          <span class="icon">⛶</span>
+        </button>
+        <button id="btn-hide-bar" class="tool-btn" title="ツールバーを隠す">
+          <span class="icon">✕</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ソフトウェアキーボード＆ショートカットパネル -->
+    <aside id="keyboard-panel" class="panel keyboard-panel hidden">
+      <div class="panel-header">
+        <strong>キーボード &amp; ショートカット</strong>
+        <button class="panel-close" data-close="keyboard-panel">✕</button>
+      </div>
+      <form id="text-send-form" class="text-send-row">
+        <input
+          id="text-input"
+          type="text"
+          placeholder="日本語やテキストを入力して送信..."
+          autocomplete="off"
+        />
+        <button type="submit" class="btn-accent">送信</button>
+      </form>
+      <div class="shortcut-grid">
+        <button class="key-btn" data-key="Zenkaku">半角/全角</button>
+        <button class="key-btn" data-key="ImeOff">英数</button>
+        <button class="key-btn" data-key="ImeOn">かな</button>
+        <button class="key-btn" data-key="Escape">Esc</button>
+        <button class="key-btn" data-key="Tab">Tab</button>
+        <button class="key-btn" data-key="Enter">Enter</button>
+        <button class="key-btn" data-key="Backspace">BS</button>
+        <button class="key-btn" data-key="Space">Space</button>
+        <button class="key-btn" data-key="Meta">Win</button>
+        <button class="key-btn" data-shortcut="Control,KeyC">Ctrl+C</button>
+        <button class="key-btn" data-shortcut="Control,KeyV">Ctrl+V</button>
+        <button class="key-btn" data-shortcut="Control,KeyZ">Ctrl+Z</button>
+        <button class="key-btn" data-shortcut="Control,KeyA">Ctrl+A</button>
+        <button class="key-btn" data-shortcut="Alt,Tab">Alt+Tab</button>
+        <button class="key-btn" data-shortcut="Alt,F4">Alt+F4</button>
+        <button class="key-btn" data-shortcut="Control,Alt,Delete">Ctrl+Alt+Del</button>
+        <button class="key-btn" data-key="F11">F11</button>
+        <button class="key-btn" data-key="ArrowUp">↑</button>
+        <button class="key-btn" data-key="ArrowDown">↓</button>
+        <button class="key-btn" data-key="ArrowLeft">←</button>
+        <button class="key-btn" data-key="ArrowRight">→</button>
+        <button class="key-btn" data-key="MediaPlayPause">⏯</button>
+        <button class="key-btn" data-key="VolumeDown">🔉</button>
+        <button class="key-btn" data-key="VolumeUp">🔊</button>
+        <button class="key-btn" data-key="VolumeMute">🔇</button>
+      </div>
+    </aside>
+
+    <!-- 設定パネル -->
+    <aside id="settings-panel" class="panel settings-panel hidden">
+      <div class="panel-header">
+        <strong>画質・デバイス設定</strong>
+        <button class="panel-close" data-close="settings-panel">✕</button>
+      </div>
+
+      <div class="setting-block">
+        <label>プリセット</label>
+        <div class="preset-row">
+          <button class="preset-btn" data-preset="video">動画視聴 (高画質)</button>
+          <button class="preset-btn active" data-preset="game">ゲーム (低遅延60fps)</button>
+          <button class="preset-btn" data-preset="lite">省帯域 (30fps)</button>
+        </div>
+      </div>
+
+      <div class="setting-block">
+        <label for="select-monitor">表示モニター</label>
+        <select id="select-monitor"></select>
+      </div>
+
+      <div class="setting-block">
+        <label for="select-virtual-dpi">仮想画面の文字サイズ（PC拡大率）</label>
+        <select id="select-virtual-dpi">
+          <option value="100">100%（標準）</option>
+          <option value="125">125%</option>
+          <option value="150" selected>150%（iPad推奨）</option>
+          <option value="175">175%</option>
+          <option value="200">200%（特大）</option>
+        </select>
+      </div>
+
+      <div class="setting-block">
+        <label for="select-audio">PC音声デバイス（ループバック）</label>
+        <select id="select-audio"></select>
+      </div>
+
+      <div class="setting-block">
+        <label for="range-fps">目標フレームレート: <span id="val-fps">60</span> fps</label>
+        <input id="range-fps" type="range" min="10" max="60" step="5" value="60" />
+      </div>
+
+      <div class="setting-block">
+        <label for="range-scale">解像度倍率: <span id="val-scale">100</span>%</label>
+        <input id="range-scale" type="range" min="40" max="100" step="5" value="100" />
+      </div>
+
+      <div class="setting-block">
+        <label for="range-quality">画質 (JPEG / ビットレート): <span id="val-quality">85</span></label>
+        <input id="range-quality" type="range" min="30" max="95" step="5" value="85" />
+      </div>
+
+      <div class="setting-block">
+        <label for="range-sensitivity">タッチパッド感度: <span id="val-sensitivity">1.6</span>x</label>
+        <input id="range-sensitivity" type="range" min="0.6" max="3.5" step="0.2" value="1.6" />
+      </div>
+
+      <div class="setting-block">
+        <label for="select-fit">画面表示モード</label>
+        <select id="select-fit">
+          <option value="contain">画面いっぱいに拡大（比率維持）</option>
+          <option value="stretch">全画面に引き伸ばし（黒帯なし）</option>
+        </select>
+      </div>
+
+      <div class="setting-block">
+        <label for="select-codec">映像エンコード方式</label>
+        <select id="select-codec">
+          <option value="auto">自動（H.264優先 / JPEGフォールバック）</option>
+          <option value="h264">H.264（GPU省帯域・WebCodecs対応時）</option>
+          <option value="jpeg">JPEG（全ブラウザ互換）</option>
+        </select>
+      </div>
+
+      <div class="setting-block row-between">
+        <label for="chk-adaptive">適応画質コントロール（遅延自動防止）</label>
+        <input id="chk-adaptive" type="checkbox" checked />
+      </div>
+
+      <div class="setting-block row-between">
+        <label for="chk-cursor">リモートカーソル表示</label>
+        <input id="chk-cursor" type="checkbox" checked />
+      </div>
+
+      <div class="setting-block">
+        <label>キーボード自動判別（キャスト元優先）</label>
+        <div id="kb-env-info" class="env-info-box">端末・ブラウザ・配列を判別中...</div>
+      </div>
+
+      <div class="setting-block row-between">
+        <label for="chk-kb-host-priority">キャスト元のキーボード操作を優先</label>
+        <input id="chk-kb-host-priority" type="checkbox" checked />
+      </div>
+
+      <div class="setting-block row-between">
+        <label for="chk-kb-cmd-to-ctrl">Command(⌘)を Ctrl として送信 (Mac/iPad)</label>
+        <input id="chk-kb-cmd-to-ctrl" type="checkbox" />
+      </div>
+
+      <div class="setting-block row-between">
+        <label for="chk-kb-cmd-eikana">左⌘単押し＝英数 / 右⌘単押し＝かな (Mac/iPad)</label>
+        <input id="chk-kb-cmd-eikana" type="checkbox" />
+      </div>
+
+      <div class="setting-block row-between">
+        <label for="chk-kb-unicode-symbols">記号キーの配列ズレを自動補正</label>
+        <input id="chk-kb-unicode-symbols" type="checkbox" />
+      </div>
+
+      <div class="setting-footer">
+        <a class="cert-setup-link" href="/cert">🔒 HTTPS 警告を消す（証明書の設定）</a>
+        <button id="btn-logout" class="btn-danger">切断してログアウト</button>
+      </div>
+    </aside>
+
+    <!-- 操作ガイド用トースト -->
+    <div id="toast" class="toast hidden"></div>
+  </section>
+
+  <script src="/static/app.js?v=20261206a"></script>
+</body>
+</html>

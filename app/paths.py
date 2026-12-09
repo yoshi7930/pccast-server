@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import ctypes
+from ctypes import wintypes
 import os
 import shutil
 import threading
+import uuid
 from pathlib import Path
+from typing import Any
 
 _MIGRATE_LOCK = threading.Lock()
 _MIGRATED = False
@@ -75,5 +79,123 @@ def get_shared_data_dir() -> Path:
         return prog_data
 
     fallback = _legacy_local_data_dir()
+    fallback.mkdir(parents=True, exist_ok=True)
+    return fallback
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [
+        ("Data1", wintypes.DWORD),
+        ("Data2", wintypes.WORD),
+        ("Data3", wintypes.WORD),
+        ("Data4", ctypes.c_ubyte * 8),
+    ]
+
+    @classmethod
+    def from_uuid(cls, value: str) -> "_GUID":
+        u = uuid.UUID(value)
+        return cls(
+            u.time_low,
+            u.time_mid,
+            u.time_hi_version,
+            (ctypes.c_ubyte * 8)(*u.bytes[8:]),
+        )
+
+
+def _get_known_folder_path(folder_guid: str, user_token: Any = None) -> Path | None:
+    """Windows Known Folder API (SHGetKnownFolderPath) でユーザーフォルダを取得する。"""
+    try:
+        shell32 = ctypes.windll.shell32
+        ole32 = ctypes.windll.ole32
+        shell32.SHGetKnownFolderPath.argtypes = [
+            ctypes.POINTER(_GUID),
+            wintypes.DWORD,
+            wintypes.HANDLE,
+            ctypes.POINTER(ctypes.c_wchar_p),
+        ]
+        shell32.SHGetKnownFolderPath.restype = ctypes.c_long
+        ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+        ole32.CoTaskMemFree.restype = None
+
+        guid = _GUID.from_uuid(folder_guid)
+        p_path = ctypes.c_wchar_p()
+        token_handle = wintypes.HANDLE(user_token) if user_token else wintypes.HANDLE(0)
+        hr = shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, token_handle, ctypes.byref(p_path))
+        if hr != 0 or not p_path.value:
+            return None
+        try:
+            return Path(p_path.value)
+        finally:
+            ole32.CoTaskMemFree(p_path)
+    except Exception:
+        return None
+
+
+def _get_active_user_token() -> int | None:
+    """SYSTEMサービス稼働時にアクティブコンソールユーザーのトークンを取得する。"""
+    try:
+        kernel32 = ctypes.windll.kernel32
+        wtsapi32 = ctypes.windll.wtsapi32
+        kernel32.WTSGetActiveConsoleSessionId.argtypes = []
+        kernel32.WTSGetActiveConsoleSessionId.restype = wintypes.DWORD
+        wtsapi32.WTSQueryUserToken.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+        wtsapi32.WTSQueryUserToken.restype = wintypes.BOOL
+
+        session_id = kernel32.WTSGetActiveConsoleSessionId()
+        if session_id == 0xFFFFFFFF:
+            return None
+        token = wintypes.HANDLE()
+        if not wtsapi32.WTSQueryUserToken(session_id, ctypes.byref(token)):
+            return None
+        return int(token.value) if token.value else None
+    except Exception:
+        return None
+
+
+def get_screenshots_dir() -> Path:
+    """
+    キャスト元PCのスクリーンショット保存先フォルダを返す。
+    優先順:
+      1. ユーザーの「ピクチャ\\Screenshots」（SYSTEMサービス時はアクティブログオンユーザーを参照）
+      2. Path.home() / Pictures / Screenshots
+      3. 共通データディレクトリ / screenshots
+    """
+    folder_screenshots = "{b7bede81-df94-4682-a7d8-57a52620b86f}"
+    folder_pictures = "{33e28130-4e1e-4676-835a-98395c3bc3bb}"
+
+    candidates: list[Path] = []
+
+    # SYSTEM サービス実行時はアクティブコンソールユーザーのピクチャフォルダを優先解決
+    home_lower = str(Path.home()).lower()
+    is_system_profile = "systemprofile" in home_lower or os.environ.get("USERNAME", "").endswith("$")
+    user_token = _get_active_user_token() if is_system_profile else None
+    try:
+        if user_token:
+            p = _get_known_folder_path(folder_screenshots, user_token)
+            if p:
+                candidates.append(p)
+            p_pic = _get_known_folder_path(folder_pictures, user_token)
+            if p_pic:
+                candidates.append(p_pic / "Screenshots")
+        else:
+            p = _get_known_folder_path(folder_screenshots)
+            if p:
+                candidates.append(p)
+            p_pic = _get_known_folder_path(folder_pictures)
+            if p_pic:
+                candidates.append(p_pic / "Screenshots")
+            candidates.append(Path.home() / "Pictures" / "Screenshots")
+    finally:
+        if user_token:
+            try:
+                ctypes.windll.kernel32.CloseHandle(wintypes.HANDLE(user_token))
+            except Exception:
+                pass
+
+    for d in candidates:
+        if _can_write_dir(d):
+            return d
+
+    fallback = get_shared_data_dir() / "screenshots"
     fallback.mkdir(parents=True, exist_ok=True)
     return fallback

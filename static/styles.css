@@ -10,6 +10,10 @@
   --success: #22c55e;
   --danger: #ef4444;
   --radius: 14px;
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
 }
 
 * {
@@ -239,15 +243,14 @@ body {
 /* ツールバー */
 .toolbar {
   position: fixed;
-  top: max(10px, env(safe-area-inset-top));
-  left: 50%;
-  transform: translateX(-50%);
+  top: max(20px, calc(env(safe-area-inset-top) + 8px));
+  left: max(12px, env(safe-area-inset-left));
   z-index: 30;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  max-width: calc(100vw - 16px);
+  max-width: calc(100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-right));
   padding: 6px 10px;
   background: var(--surface);
   backdrop-filter: blur(14px);
@@ -313,7 +316,7 @@ body {
 
 .floating-toggle {
   position: fixed;
-  top: max(12px, env(safe-area-inset-top));
+  top: max(20px, calc(env(safe-area-inset-top) + 8px));
   right: max(12px, env(safe-area-inset-right));
   z-index: 30;
   width: 44px;

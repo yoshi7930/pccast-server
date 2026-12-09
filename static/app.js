@@ -29,7 +29,7 @@
   const btnAudio = document.getElementById("btn-audio");
   const btnMode = document.getElementById("btn-mode");
   const btnKeyboard = document.getElementById("btn-keyboard");
-  const btnRightClick = document.getElementById("btn-right-click");
+  const btnScreenshot = document.getElementById("btn-screenshot");
   const btnKeepAwake = document.getElementById("btn-keep-awake");
   const btnSettings = document.getElementById("btn-settings");
   const btnFullscreen = document.getElementById("btn-fullscreen");
@@ -732,7 +732,11 @@
   async function enterCastMode() {
     authScreen.classList.add("hidden");
     castScreen.classList.remove("hidden");
-    requestAnimationFrame(fitCanvasToStage);
+    requestAnimationFrame(() => {
+      fitCanvasToStage();
+      restoreMenuBtnPosition();
+      positionToolbarAtMenuBtn();
+    });
     focusCanvas();
     syncKeepAwake();
     await loadSystemInfo();
@@ -2441,9 +2445,68 @@
     focusCanvas();
   });
 
-  btnRightClick.addEventListener("click", () => {
-    sendInput({ type: "mouse_button", button: "right", action: "click" });
-    focusCanvas();
+  let screenshotInFlight = false;
+  btnScreenshot?.addEventListener("click", async () => {
+    if (screenshotInFlight) return;
+    screenshotInFlight = true;
+    btnScreenshot.disabled = true;
+
+    // 撮影時にメニューバー・メニューボタン・パネル・トーストが映り込まないよう一時非表示にする
+    const wasToolbarHidden = toolbar.classList.contains("hidden");
+    const wasShowBarHidden = btnShowBar.classList.contains("hidden");
+    const wasKeyboardHidden = keyboardPanel.classList.contains("hidden");
+    const wasSettingsHidden = settingsPanel.classList.contains("hidden");
+    toolbar.classList.add("hidden");
+    btnShowBar.classList.add("hidden");
+    keyboardPanel.classList.add("hidden");
+    settingsPanel.classList.add("hidden");
+    toastEl.classList.add("hidden");
+
+    let toastMsg = "";
+    let toastDuration = 3000;
+    try {
+      // ブラウザの描画反映を待ってから撮影リクエストを送信
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+      const res = await fetch("/api/screenshot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ monitor: streamSettings.monitor }),
+      });
+      if (res.status === 401) {
+        showAuthScreen();
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        toastMsg = `PCにスクショを保存しました: ${data.filename || ""}`;
+        toastDuration = 3200;
+      } else {
+        toastMsg = data.detail || "スクリーンショットの保存に失敗しました";
+      }
+    } catch (_) {
+      toastMsg = "スクリーンショットの保存に失敗しました";
+    } finally {
+      if (!wasToolbarHidden) {
+        toolbar.classList.remove("hidden");
+        positionToolbarAtMenuBtn();
+      }
+      if (!wasShowBarHidden) {
+        btnShowBar.classList.remove("hidden");
+      }
+      if (!wasKeyboardHidden) {
+        keyboardPanel.classList.remove("hidden");
+      }
+      if (!wasSettingsHidden) {
+        settingsPanel.classList.remove("hidden");
+      }
+      if (toastMsg) {
+        showToast(toastMsg, toastDuration);
+      }
+      screenshotInFlight = false;
+      btnScreenshot.disabled = false;
+      focusCanvas();
+    }
   });
 
   btnKeyboard.addEventListener("click", () => {
@@ -2478,19 +2541,33 @@
     });
   });
 
-  // フローティングメニューボタン（☰）のドラッグ移動＆位置保存
+  // フローティングメニューボタン（☰）のドラッグ移動＆位置保存、およびツールバー座標連動
   const MENU_BTN_POS_KEY = "cast_menu_btn_pos";
   let menuBtnSuppressClick = false;
 
+  function getSafeAreaInsets() {
+    const style = getComputedStyle(document.documentElement);
+    return {
+      top: parseFloat(style.getPropertyValue("--sat")) || 0,
+      bottom: parseFloat(style.getPropertyValue("--sab")) || 0,
+      left: parseFloat(style.getPropertyValue("--sal")) || 0,
+      right: parseFloat(style.getPropertyValue("--sar")) || 0,
+    };
+  }
+
   function applyMenuBtnPosition(x, y, persist = false) {
     if (!btnShowBar) return;
-    const margin = 8;
+    const safe = getSafeAreaInsets();
+    const minX = Math.max(8, safe.left + 8);
+    const minY = Math.max(8, safe.top + 8);
     const vw = window.innerWidth || document.documentElement.clientWidth || 1024;
     const vh = window.innerHeight || document.documentElement.clientHeight || 768;
     const bw = btnShowBar.offsetWidth || 44;
     const bh = btnShowBar.offsetHeight || 44;
-    const clampedX = Math.max(margin, Math.min(vw - bw - margin, x));
-    const clampedY = Math.max(margin, Math.min(vh - bh - margin, y));
+    const maxX = Math.max(minX, vw - bw - Math.max(8, safe.right + 8));
+    const maxY = Math.max(minY, vh - bh - Math.max(8, safe.bottom + 8));
+    const clampedX = Math.max(minX, Math.min(maxX, x));
+    const clampedY = Math.max(minY, Math.min(maxY, y));
     btnShowBar.style.left = `${Math.round(clampedX)}px`;
     btnShowBar.style.top = `${Math.round(clampedY)}px`;
     btnShowBar.style.right = "auto";
@@ -2502,6 +2579,68 @@
         localStorage.setItem(MENU_BTN_POS_KEY, JSON.stringify({ rx, ry }));
       } catch (_) {}
     }
+  }
+
+  function getMenuBtnAnchorRect() {
+    const safe = getSafeAreaInsets();
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 768;
+    if (btnShowBar && !btnShowBar.classList.contains("hidden")) {
+      const r = btnShowBar.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        return { left: r.left, top: r.top, width: r.width, height: r.height };
+      }
+    }
+    const bw = (btnShowBar && btnShowBar.offsetWidth) || 44;
+    const bh = (btnShowBar && btnShowBar.offsetHeight) || 44;
+    try {
+      const raw = localStorage.getItem(MENU_BTN_POS_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (typeof saved?.rx === "number" && typeof saved?.ry === "number") {
+          return {
+            left: saved.rx * Math.max(1, vw - bw),
+            top: saved.ry * Math.max(1, vh - bh),
+            width: bw,
+            height: bh,
+          };
+        }
+      }
+    } catch (_) {}
+    // 未移動時のデフォルト位置（右上・PWAセーフエリア考慮）
+    return {
+      left: vw - bw - Math.max(12, safe.right),
+      top: Math.max(20, safe.top + 8),
+      width: bw,
+      height: bh,
+    };
+  }
+
+  function positionToolbarAtMenuBtn(anchorRect = null) {
+    if (!toolbar || toolbar.classList.contains("hidden")) return;
+    const safe = getSafeAreaInsets();
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 768;
+    const anchor = anchorRect || getMenuBtnAnchorRect();
+    const tw = toolbar.offsetWidth || Math.min(vw - 16, 600);
+    const th = toolbar.offsetHeight || 44;
+
+    const minX = Math.max(8, safe.left + 8);
+    const maxX = Math.max(minX, vw - tw - Math.max(8, safe.right + 8));
+    const minY = Math.max(8, safe.top + 8);
+    const maxY = Math.max(minY, vh - th - Math.max(8, safe.bottom + 8));
+
+    // メニューボタンの座標にそのまま表示しつつ、画面外にはみ出さないようクランプ（整数px丸めで文字ボケ防止）
+    const targetX = anchor.left;
+    const targetY = anchor.top + (anchor.height - th) / 2;
+    const clampedX = Math.max(minX, Math.min(maxX, targetX));
+    const clampedY = Math.max(minY, Math.min(maxY, targetY));
+
+    toolbar.style.left = `${Math.round(clampedX)}px`;
+    toolbar.style.top = `${Math.round(clampedY)}px`;
+    toolbar.style.right = "auto";
+    toolbar.style.bottom = "auto";
+    toolbar.style.transform = "none";
   }
 
   function restoreMenuBtnPosition() {
@@ -2582,8 +2721,12 @@
 
     btnShowBar.addEventListener("pointerup", finishDrag);
     btnShowBar.addEventListener("pointercancel", finishDrag);
-    window.addEventListener("resize", restoreMenuBtnPosition);
-    window.addEventListener("orientationchange", () => setTimeout(restoreMenuBtnPosition, 120));
+    const onViewportResize = () => {
+      restoreMenuBtnPosition();
+      positionToolbarAtMenuBtn();
+    };
+    window.addEventListener("resize", onViewportResize);
+    window.addEventListener("orientationchange", () => setTimeout(onViewportResize, 120));
     restoreMenuBtnPosition();
   })();
 
@@ -2598,8 +2741,10 @@
 
   btnShowBar.addEventListener("click", () => {
     if (menuBtnSuppressClick) return;
+    const anchorRect = getMenuBtnAnchorRect();
     toolbar.classList.remove("hidden");
     btnShowBar.classList.add("hidden");
+    positionToolbarAtMenuBtn(anchorRect);
     focusCanvas();
   });
 

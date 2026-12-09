@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 import json
 import struct
 import sys
@@ -21,6 +22,7 @@ from app.audio_routing import audio_isolation_manager
 from app.config import config, get_local_ips
 from app.display_privacy import display_privacy_manager
 from app.input_control import handle_input_message, release_all_keys
+from app.paths import get_screenshots_dir
 from app.screen import StreamSettings, screen_capturer
 from app.tls import get_ca_cert_der, get_ca_cert_info, get_ca_cert_pem
 from app.virtual_drivers import virtual_display_auto_manager
@@ -151,6 +153,10 @@ class AudioDeviceRequest(BaseModel):
 
 class DisplayDpiRequest(BaseModel):
     scale: int
+
+
+class ScreenshotRequest(BaseModel):
+    monitor: int | None = None
 
 
 @app.get("/")
@@ -590,6 +596,36 @@ async def update_virtual_display_dpi(payload: DisplayDpiRequest, request: Reques
         "scale": display_privacy_manager.virtual_dpi_scale,
         "appliedScale": applied_scale,
     }
+
+
+def _capture_and_save_screenshot(monitor: int | None) -> dict[str, Any]:
+    """キャスト元PCの画面を撮影し、PNGファイルとして保存する。"""
+    mon_idx = 1 if monitor is None else int(monitor)
+    png_bytes, width, height, used_idx = screen_capturer.capture_screenshot_png(mon_idx)
+    out_dir = get_screenshots_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
+    out_path = out_dir / f"PCCast_{ts}.png"
+    out_path.write_bytes(png_bytes)
+    return {
+        "ok": True,
+        "filename": out_path.name,
+        "path": str(out_path),
+        "width": width,
+        "height": height,
+        "monitor": used_idx,
+    }
+
+
+@app.post("/api/screenshot")
+async def take_screenshot(request: Request, payload: ScreenshotRequest | None = None) -> dict[str, Any]:
+    """キャスト元PCのスクリーンショットを撮影してPC側フォルダに保存する。"""
+    _require_auth(request)
+    mon_idx = payload.monitor if payload is not None else None
+    try:
+        return await asyncio.to_thread(_capture_and_save_screenshot, mon_idx)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"スクリーンショットの保存に失敗しました: {exc}")
 
 
 def _pack_video_frame(meta: dict[str, Any], jpeg_bytes: bytes) -> bytes:

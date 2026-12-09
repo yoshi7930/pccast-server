@@ -789,5 +789,53 @@ class ScreenCapturer:
     def create_session(self) -> FastCaptureSession:
         return FastCaptureSession()
 
+    def capture_screenshot_png(self, monitor_index: int = 1) -> tuple[bytes, int, int, int]:
+        """指定モニター（範囲外はプライマリ）の現在画面を無劣化PNGバイナリでキャプチャして返す。"""
+        with self._lock:
+            bgr: np.ndarray | None = None
+            used_idx = monitor_index
+
+            try:
+                with mss.MSS() as sct:
+                    monitors = list(sct.monitors)
+                    if not monitors:
+                        raise RuntimeError("利用可能なモニターが見つかりません。")
+                    idx = monitor_index
+                    if idx < 0 or idx >= len(monitors):
+                        idx = 1 if len(monitors) > 1 else 0
+                    mon = monitors[idx]
+                    raw = sct.grab(mon)
+                    bgra = np.frombuffer(raw.bgra, dtype=np.uint8).reshape((raw.height, raw.width, 4))
+                    bgr = bgra[:, :, :3].copy()
+                    used_idx = idx
+            except Exception:
+                # UAC・ロック画面等で通常スレッドからGDI取得できない場合はクリーン専用スレッドで再試行
+                worker = CleanDesktopWorker(name="ScreenshotCapture")
+                try:
+                    def _clean_grab() -> tuple[np.ndarray, int]:
+                        with mss.MSS() as sct:
+                            monitors = list(sct.monitors)
+                            if not monitors:
+                                raise RuntimeError("利用可能なモニターが見つかりません。")
+                            idx = monitor_index
+                            if idx < 0 or idx >= len(monitors):
+                                idx = 1 if len(monitors) > 1 else 0
+                            raw = sct.grab(monitors[idx])
+                            bgra = np.frombuffer(raw.bgra, dtype=np.uint8).reshape((raw.height, raw.width, 4))
+                            return bgra[:, :, :3].copy(), idx
+
+                    bgr, used_idx = worker.run(_clean_grab, timeout=2.0)
+                finally:
+                    worker.close()
+
+            if bgr is None or bgr.size == 0:
+                raise RuntimeError("画面キャプチャに失敗しました。")
+
+            h, w = bgr.shape[:2]
+            ok, encoded = cv2.imencode(".png", bgr)
+            if not ok:
+                raise RuntimeError("PNGエンコードに失敗しました。")
+            return encoded.tobytes(), int(w), int(h), int(used_idx)
+
 
 screen_capturer = ScreenCapturer()
